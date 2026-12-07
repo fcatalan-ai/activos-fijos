@@ -656,9 +656,10 @@ def emitir_acta():
             resultado_cl = cloudinary.uploader.upload(
                 pdf_bytes,
                 folder        = 'activos-fijos/actas',
-                public_id     = f'acta_{activo_id}_{folio}',
+                public_id     = f'acta_{activo_id}_{folio}.pdf',
                 overwrite     = True,
                 resource_type = 'raw',
+                format        = 'pdf',
             )
             url_acta = resultado_cl.get('secure_url', '')
         except Exception as e_cl:
