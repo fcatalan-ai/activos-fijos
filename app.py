@@ -671,45 +671,50 @@ def emitir_acta():
             nombre_archivo = f'Acta_{activo_id}_{folio}.html'
             mime_tipo = 'text/html'
 
-        # Enviar PDF por correo al responsable y al colegio
+        # Enviar PDF por correo en hilo separado (evita bloquear el worker)
         CORREO_FIJO = 'fcatalan@colegiocentenariotemuco.cl'
         mail_user = os.environ.get('MAIL_USER', '')
         mail_pass = os.environ.get('MAIL_PASS', '')
         correo_ok = False
         correo_error = ''
         if mail_user and mail_pass and email_resp:
-            try:
-                import smtplib
-                from email.mime.multipart import MIMEMultipart
-                from email.mime.base import MIMEBase
-                from email.mime.text import MIMEText
-                from email import encoders as _enc
-                msg = MIMEMultipart()
-                msg['From']    = mail_user
-                msg['To']      = email_resp
-                msg['CC']      = CORREO_FIJO
-                msg['Subject'] = f'Acta de Entrega / Responsabilidad — {activo_id} — Folio {folio}'
-                cuerpo = (
-                    f'Estimado/a {data.get("nombre_resp","")},\n\n'
-                    f'Se adjunta el Acta de Entrega / Responsabilidad del activo fijo {activo_id} '
-                    f'({subtipo} {marca} {modelo}), con folio {folio}, emitida el {fecha_acta}.\n\n'
-                    f'Colegio Centenario de Temuco\n'
-                    f'Encargado de Activos Fijos'
-                )
-                msg.attach(MIMEText(cuerpo, 'plain', 'utf-8'))
-                part = MIMEBase('application', 'pdf')
-                part.set_payload(pdf_bytes)
-                _enc.encode_base64(part)
-                part.add_header('Content-Disposition', f'attachment; filename="Acta_{activo_id}_{folio}.pdf"')
-                msg.attach(part)
-                destinatarios = [email_resp, CORREO_FIJO]
-                with smtplib.SMTP_SSL('smtp.gmail.com', 465) as srv:
-                    srv.login(mail_user, mail_pass)
-                    srv.sendmail(mail_user, destinatarios, msg.as_bytes())
-                correo_ok = True
-            except Exception as e_mail:
-                correo_error = str(e_mail)
-                print(f'[emitir_acta] Correo falló: {e_mail}')
+            import threading, smtplib
+            from email.mime.multipart import MIMEMultipart
+            from email.mime.base import MIMEBase
+            from email.mime.text import MIMEText
+            from email import encoders as _enc
+            # Capturar todo lo necesario antes del hilo
+            _pdf   = bytes(pdf_bytes)
+            _dest  = [email_resp, CORREO_FIJO]
+            _subj  = f'Acta {activo_id} - Folio {folio}'
+            _body  = (f'Estimado/a {data.get("nombre_resp","")},\n\n'
+                      f'Se adjunta el Acta de Entrega / Responsabilidad del activo {activo_id} '
+                      f'({subtipo} {marca} {modelo}), folio {folio}, emitida el {fecha_acta}.\n\n'
+                      f'Colegio Centenario de Temuco')
+            _fname = f'Acta_{activo_id}_{folio}.pdf'
+            _user  = mail_user
+            _pass  = mail_pass
+            def _enviar():
+                try:
+                    msg = MIMEMultipart()
+                    msg['From']    = _user
+                    msg['To']      = _dest[0]
+                    msg['CC']      = _dest[1]
+                    msg['Subject'] = _subj
+                    msg.attach(MIMEText(_body, 'plain', 'utf-8'))
+                    part = MIMEBase('application', 'pdf')
+                    part.set_payload(_pdf)
+                    _enc.encode_base64(part)
+                    part.add_header('Content-Disposition', f'attachment; filename="{_fname}"')
+                    msg.attach(part)
+                    with smtplib.SMTP_SSL('smtp.gmail.com', 465, timeout=20) as srv:
+                        srv.login(_user, _pass)
+                        srv.sendmail(_user, _dest, msg.as_bytes())
+                    print(f'[correo] Acta {_fname} enviada a {_dest}')
+                except Exception as _e:
+                    print(f'[correo] Error: {_e}')
+            threading.Thread(target=_enviar, daemon=True).start()
+            correo_ok = True  # Se disparó el envío (puede fallar en segundo plano)
 
         # Registrar en historial
         desc_mov = f'Acta generada - Folio {folio} - Responsable: {data.get("nombre_resp","")} ({email_resp})'
