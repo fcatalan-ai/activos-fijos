@@ -714,13 +714,16 @@ def emitir_acta():
         # Registrar en historial
         desc_mov = f'Acta generada - Folio {folio} - Responsable: {data.get("nombre_resp","")} ({email_resp})'
         if correo_ok:
-            desc_mov += ' — Correo enviado ✓'
+            desc_mov += ' — Correo enviado'
         elif correo_error:
-            desc_mov += f' — Error correo: {correo_error[:80]}'
-        db_execute(
-            "INSERT INTO movimientos (activo_id,tipo,descripcion,usuario) VALUES (?,?,?,?)",
-            (activo_id, 'Acta', desc_mov, session['user'])
-        )
+            desc_mov += f' — Error correo: {correo_error[:60]}'
+        try:
+            db_execute(
+                "INSERT INTO movimientos (activo_id,tipo,descripcion,usuario) VALUES (?,?,?,?)",
+                (activo_id, 'Acta', desc_mov, session['user'])
+            )
+        except Exception as e_mov:
+            print(f'[emitir_acta] Movimiento falló: {e_mov}')
 
         # Retornar PDF como base64 para descarga en el navegador
         pdf_b64 = base64.b64encode(pdf_bytes).decode('ascii')
