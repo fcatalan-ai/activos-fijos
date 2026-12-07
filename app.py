@@ -301,12 +301,33 @@ with app.app_context():
             else:
                 cur_m.execute("ALTER TABLE activos ADD COLUMN centro_costo TEXT DEFAULT ''")
         except: pass
-        # Agregar columna url a movimientos si no existe (para guardar URL de actas en Cloudinary)
+        # Agregar columna url a movimientos si no existe
         try:
             if mode_m == 'pg':
                 cur_m.execute("ALTER TABLE movimientos ADD COLUMN IF NOT EXISTS url TEXT DEFAULT NULL")
             else:
                 cur_m.execute("ALTER TABLE movimientos ADD COLUMN url TEXT DEFAULT NULL")
+        except: pass
+        # Crear tabla actas si no existe (guarda PDF en base64 para descarga directa)
+        try:
+            if mode_m == 'pg':
+                cur_m.execute('''CREATE TABLE IF NOT EXISTS actas (
+                    id SERIAL PRIMARY KEY,
+                    activo_id TEXT NOT NULL,
+                    folio TEXT NOT NULL UNIQUE,
+                    responsable TEXT,
+                    pdf_b64 TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )''')
+            else:
+                cur_m.execute('''CREATE TABLE IF NOT EXISTS actas (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    activo_id TEXT NOT NULL,
+                    folio TEXT NOT NULL UNIQUE,
+                    responsable TEXT,
+                    pdf_b64 TEXT,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )''')
         except: pass
         for col, tipo_col, default in [
             ('url_factura', 'TEXT', "''"),
@@ -650,27 +671,55 @@ def emitir_acta():
             nombre_archivo = f'Acta_{activo_id}_{folio}.html'
             mime_tipo = 'text/html'
 
-        # Subir PDF a Cloudinary para almacenamiento permanente
-        url_acta = None
-        try:
-            resultado_cl = cloudinary.uploader.upload(
-                pdf_bytes,
-                folder        = 'activos-fijos/actas',
-                public_id     = f'acta_{activo_id}_{folio}.pdf',
-                overwrite     = True,
-                resource_type = 'raw',
-                format        = 'pdf',
-            )
-            url_acta = resultado_cl.get('secure_url', '')
-        except Exception as e_cl:
-            print(f'[emitir_acta] Cloudinary upload falló: {e_cl}')
+        # Enviar PDF por correo al responsable y al colegio
+        CORREO_FIJO = 'fcatalan@colegiocentenariotemuco.cl'
+        mail_user = os.environ.get('MAIL_USER', '')
+        mail_pass = os.environ.get('MAIL_PASS', '')
+        correo_ok = False
+        correo_error = ''
+        if mail_user and mail_pass and email_resp:
+            try:
+                import smtplib
+                from email.mime.multipart import MIMEMultipart
+                from email.mime.base import MIMEBase
+                from email.mime.text import MIMEText
+                from email import encoders as _enc
+                msg = MIMEMultipart()
+                msg['From']    = mail_user
+                msg['To']      = email_resp
+                msg['CC']      = CORREO_FIJO
+                msg['Subject'] = f'Acta de Entrega / Responsabilidad — {activo_id} — Folio {folio}'
+                cuerpo = (
+                    f'Estimado/a {data.get("nombre_resp","")},\n\n'
+                    f'Se adjunta el Acta de Entrega / Responsabilidad del activo fijo {activo_id} '
+                    f'({subtipo} {marca} {modelo}), con folio {folio}, emitida el {fecha_acta}.\n\n'
+                    f'Colegio Centenario de Temuco\n'
+                    f'Encargado de Activos Fijos'
+                )
+                msg.attach(MIMEText(cuerpo, 'plain', 'utf-8'))
+                part = MIMEBase('application', 'pdf')
+                part.set_payload(pdf_bytes)
+                _enc.encode_base64(part)
+                part.add_header('Content-Disposition', f'attachment; filename="Acta_{activo_id}_{folio}.pdf"')
+                msg.attach(part)
+                destinatarios = [email_resp, CORREO_FIJO]
+                with smtplib.SMTP_SSL('smtp.gmail.com', 465) as srv:
+                    srv.login(mail_user, mail_pass)
+                    srv.sendmail(mail_user, destinatarios, msg.as_bytes())
+                correo_ok = True
+            except Exception as e_mail:
+                correo_error = str(e_mail)
+                print(f'[emitir_acta] Correo falló: {e_mail}')
 
-        # Registrar en historial con URL del acta
+        # Registrar en historial
+        desc_mov = f'Acta generada - Folio {folio} - Responsable: {data.get("nombre_resp","")} ({email_resp})'
+        if correo_ok:
+            desc_mov += ' — Correo enviado ✓'
+        elif correo_error:
+            desc_mov += f' — Error correo: {correo_error[:80]}'
         db_execute(
-            "INSERT INTO movimientos (activo_id,tipo,descripcion,usuario,url) VALUES (?,?,?,?,?)",
-            (activo_id, 'Acta',
-             f'Acta generada - Folio {folio} - Responsable: {data.get("nombre_resp","")} ({email_resp})',
-             session['user'], url_acta)
+            "INSERT INTO movimientos (activo_id,tipo,descripcion,usuario) VALUES (?,?,?,?)",
+            (activo_id, 'Acta', desc_mov, session['user'])
         )
 
         # Retornar PDF como base64 para descarga en el navegador
@@ -678,7 +727,8 @@ def emitir_acta():
         return jsonify({
             'ok': True,
             'folio': folio,
-            'url_acta': url_acta,
+            'correo_ok': correo_ok,
+            'correo_error': correo_error,
             'pdf_b64': pdf_b64,
             'nombre_archivo': nombre_archivo,
             'mime_tipo': mime_tipo
@@ -2284,6 +2334,21 @@ def get_historial_publico(id):
         "SELECT tipo, descripcion, usuario, fecha, url FROM movimientos WHERE activo_id=? ORDER BY id DESC LIMIT 30",
         (id,))
     return jsonify(movs)
+
+@app.route('/api/activos/<activo_id>/acta/<folio>')
+def descargar_acta(activo_id, folio):
+    if not session.get('pin_ok') and 'user' not in session:
+        return 'No autorizado', 403
+    row = db_fetchone("SELECT pdf_b64 FROM actas WHERE activo_id=? AND folio=?", (activo_id, folio))
+    if not row or not row.get('pdf_b64'):
+        return 'Acta no encontrada', 404
+    pdf_bytes = base64.b64decode(row['pdf_b64'])
+    from flask import Response
+    return Response(
+        pdf_bytes,
+        mimetype='application/pdf',
+        headers={'Content-Disposition': f'inline; filename="Acta_{activo_id}_{folio}.pdf"'}
+    )
 
 if __name__=='__main__':
     init_db()
