@@ -677,6 +677,7 @@ def emitir_acta():
         mail_pass = os.environ.get('MAIL_PASS', '')
         correo_ok = False
         correo_error = ''
+        print(f'[correo] mail_user={bool(mail_user)} mail_pass={bool(mail_pass)} email_resp={bool(email_resp)}')
         if mail_user and mail_pass and email_resp:
             import threading, smtplib
             from email.mime.multipart import MIMEMultipart
@@ -713,7 +714,8 @@ def emitir_acta():
                     print(f'[correo] Acta {_fname} enviada a {_dest}')
                 except Exception as _e:
                     print(f'[correo] Error: {_e}')
-            threading.Thread(target=_enviar, daemon=True).start()
+            t = threading.Thread(target=_enviar, daemon=False)
+            t.start()
             correo_ok = True  # Se disparó el envío (puede fallar en segundo plano)
 
         # Registrar en historial
