@@ -558,7 +558,7 @@ tr.seleccionado td{background:#EEF4FF !important}
     </div>
     <div class="form-row">
       <div class="form-group"><label>Cargo / Función</label><input id="acta-cargo" placeholder="Ej: Docente, Auxiliar"></div>
-      <div class="form-group"><label>Correo <span style="font-weight:400;color:#999">(opcional)</span></label><input id="acta-email" type="email" placeholder="correo@colegiocentenariotemuco.cl"></div>
+      <div class="form-group"><label>Correo <span style="color:#c00">*</span></label><input id="acta-email" type="email" placeholder="correo@colegiocentenariotemuco.cl" required></div>
     </div>
     <div class="form-group">
       <label>Observaciones del estado del activo</label>
@@ -832,7 +832,7 @@ async function abrirPanel(id){
       <div class="hist-tipo">${m.tipo}</div>
       <div class="hist-txt">${m.descripcion}</div>
       <div class="hist-date">${m.fecha} — ${m.usuario}</div>
-      ${m.tipo==='Acta' && m.url ? `<a href="${m.url}" target="_blank" style="display:inline-block;margin-top:4px;padding:3px 10px;background:#1F3864;color:#fff;border-radius:12px;font-size:11px;font-weight:600;text-decoration:none">📄 Ver / Descargar Acta</a>` : ''}</div></div>`).join('')
+      ${m.tipo==='Acta' && m.url ? `<a href="${m.url}" target="_blank" style="display:inline-block;margin-top:4px;padding:3px 10px;background:#1F3864;color:#fff;border-radius:12px;font-size:11px;font-weight:600;text-decoration:none">📄 Ver / Descargar Acta PDF</a>` : ''}</div></div>`).join('')
     :'<div class="loading">Sin movimientos registrados</div>';
   renderDepreciacion(d.depreciacion);
   renderDocumentos();
@@ -2166,7 +2166,9 @@ function abrirModalActa(){
 
 async function emitirActa(){
   const nombre = document.getElementById('acta-nombre').value.trim();
+  const emailResp = document.getElementById('acta-email').value.trim();
   if(!nombre){ alert('El nombre del responsable es obligatorio.'); return; }
+  if(!emailResp){ alert('El correo del responsable es obligatorio para enviar el acta.'); return; }
   if(firmaVacia){ alert('Por favor dibuja la firma del responsable antes de generar el acta.'); return; }
   const btn = document.getElementById('btn-emitir-acta');
   btn.disabled = true;
@@ -2214,7 +2216,8 @@ async function emitirActa(){
         document.getElementById('acta-status').innerHTML =
           '<span style="color:#27500A;font-weight:600">✅ PDF generado — Folio: ' + d.folio + '</span><br>' +
           '<span style="font-size:11px;color:#555">En iOS: usa el botón Compartir (□↑) del visor para guardar el PDF.</span>' +
-          (d.url_acta ? '<br><span style="font-size:11px;color:#555">📌 Guardada en Cloudinary — disponible en el Historial.</span>' : '');
+          (d.correo_ok ? '<br><span style="font-size:11px;color:#27500A">📧 Correo enviado al responsable y al colegio.</span>' :
+           d.correo_error ? '<br><span style="font-size:11px;color:#c00">⚠️ Correo no enviado: ' + d.correo_error + '</span>' : '');
       } else {
         // Android/PC: descarga directa
         const link = document.createElement('a');
@@ -2225,7 +2228,8 @@ async function emitirActa(){
         document.body.removeChild(link);
         document.getElementById('acta-status').innerHTML =
           '<span style="color:#27500A;font-weight:600">✅ Acta descargada — Folio: ' + d.folio + '</span>' +
-          (d.url_acta ? '<br><span style="font-size:11px;color:#555">📌 Guardada en Cloudinary — disponible en el Historial.</span>' : '');
+          (d.correo_ok ? '<br><span style="font-size:11px;color:#27500A">📧 Correo enviado al responsable y al colegio.</span>' :
+           d.correo_error ? '<br><span style="font-size:11px;color:#c00">⚠️ Correo no enviado: ' + d.correo_error + '</span>' : '');
       }
       btn.textContent = '✅ Generada';
       setTimeout(() => { cerrarModal('modal-acta'); abrirPanel(activoActual.id); }, 4000);
