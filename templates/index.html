@@ -2196,7 +2196,12 @@ async function emitirActa(){
     let d;
     const texto = await r.text();
     try { d = JSON.parse(texto); } catch(pe) {
-      document.getElementById('acta-status').innerHTML = '<span style="color:#c00">❌ Error del servidor (' + r.status + ')</span>';
+      document.getElementById('acta-status').innerHTML = '<span style="color:#c00">❌ Error del servidor (' + r.status + '): ' + texto.substring(0,200) + '</span>';
+      btn.disabled=false; btn.textContent='📋 Generar Acta PDF';
+      return;
+    }
+    if(!d.ok){
+      document.getElementById('acta-status').innerHTML = '<span style="color:#c00">❌ ' + (d.error||'Error desconocido') + '</span>';
       btn.disabled=false; btn.textContent='📋 Generar Acta PDF';
       return;
     }
