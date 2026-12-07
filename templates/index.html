@@ -831,7 +831,8 @@ async function abrirPanel(id){
     ?d.movimientos.map(m=>`<div class="hist-item"><div class="hist-dot"></div><div>
       <div class="hist-tipo">${m.tipo}</div>
       <div class="hist-txt">${m.descripcion}</div>
-      <div class="hist-date">${m.fecha} — ${m.usuario}</div></div></div>`).join('')
+      <div class="hist-date">${m.fecha} — ${m.usuario}</div>
+      ${m.tipo==='Acta' && m.url ? `<a href="${m.url}" target="_blank" style="display:inline-block;margin-top:4px;padding:3px 10px;background:#1F3864;color:#fff;border-radius:12px;font-size:11px;font-weight:600;text-decoration:none">📄 Ver / Descargar Acta</a>` : ''}</div></div>`).join('')
     :'<div class="loading">Sin movimientos registrados</div>';
   renderDepreciacion(d.depreciacion);
   renderDocumentos();
@@ -2212,7 +2213,8 @@ async function emitirActa(){
         window.open(blobUrl, '_blank');
         document.getElementById('acta-status').innerHTML =
           '<span style="color:#27500A;font-weight:600">✅ PDF generado — Folio: ' + d.folio + '</span><br>' +
-          '<span style="font-size:11px;color:#555">En iOS: usa el botón Compartir (□↑) del visor para guardar el PDF.</span>';
+          '<span style="font-size:11px;color:#555">En iOS: usa el botón Compartir (□↑) del visor para guardar el PDF.</span>' +
+          (d.url_acta ? '<br><span style="font-size:11px;color:#555">📌 Guardada en Cloudinary — disponible en el Historial.</span>' : '');
       } else {
         // Android/PC: descarga directa
         const link = document.createElement('a');
@@ -2222,7 +2224,8 @@ async function emitirActa(){
         link.click();
         document.body.removeChild(link);
         document.getElementById('acta-status').innerHTML =
-          '<span style="color:#27500A;font-weight:600">✅ Acta descargada — Folio: ' + d.folio + '</span>';
+          '<span style="color:#27500A;font-weight:600">✅ Acta descargada — Folio: ' + d.folio + '</span>' +
+          (d.url_acta ? '<br><span style="font-size:11px;color:#555">📌 Guardada en Cloudinary — disponible en el Historial.</span>' : '');
       }
       btn.textContent = '✅ Generada';
       setTimeout(() => { cerrarModal('modal-acta'); abrirPanel(activoActual.id); }, 4000);
