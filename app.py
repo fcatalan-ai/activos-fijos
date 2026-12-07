@@ -301,6 +301,13 @@ with app.app_context():
             else:
                 cur_m.execute("ALTER TABLE activos ADD COLUMN centro_costo TEXT DEFAULT ''")
         except: pass
+        # Agregar columna url a movimientos si no existe (para guardar URL de actas en Cloudinary)
+        try:
+            if mode_m == 'pg':
+                cur_m.execute("ALTER TABLE movimientos ADD COLUMN IF NOT EXISTS url TEXT DEFAULT NULL")
+            else:
+                cur_m.execute("ALTER TABLE movimientos ADD COLUMN url TEXT DEFAULT NULL")
+        except: pass
         for col, tipo_col, default in [
             ('url_factura', 'TEXT', "''"),
             ('url_oc', 'TEXT', "''"),
@@ -643,12 +650,26 @@ def emitir_acta():
             nombre_archivo = f'Acta_{activo_id}_{folio}.html'
             mime_tipo = 'text/html'
 
-        # Registrar en historial (solo texto, sin guardar el archivo)
+        # Subir PDF a Cloudinary para almacenamiento permanente
+        url_acta = None
+        try:
+            resultado_cl = cloudinary.uploader.upload(
+                pdf_bytes,
+                folder        = 'activos-fijos/actas',
+                public_id     = f'acta_{activo_id}_{folio}',
+                overwrite     = True,
+                resource_type = 'raw',
+            )
+            url_acta = resultado_cl.get('secure_url', '')
+        except Exception as e_cl:
+            print(f'[emitir_acta] Cloudinary upload falló: {e_cl}')
+
+        # Registrar en historial con URL del acta
         db_execute(
-            "INSERT INTO movimientos (activo_id,tipo,descripcion,usuario) VALUES (?,?,?,?)",
+            "INSERT INTO movimientos (activo_id,tipo,descripcion,usuario,url) VALUES (?,?,?,?,?)",
             (activo_id, 'Acta',
              f'Acta generada - Folio {folio} - Responsable: {data.get("nombre_resp","")} ({email_resp})',
-             session['user'])
+             session['user'], url_acta)
         )
 
         # Retornar PDF como base64 para descarga en el navegador
@@ -656,6 +677,7 @@ def emitir_acta():
         return jsonify({
             'ok': True,
             'folio': folio,
+            'url_acta': url_acta,
             'pdf_b64': pdf_b64,
             'nombre_archivo': nombre_archivo,
             'mime_tipo': mime_tipo
@@ -1161,20 +1183,6 @@ def eliminar_foto(id):
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-def _pdf_a_jpg(pdf_bytes, dpi=150, calidad=82):
-    """Convierte la primera página de un PDF a JPEG. Requiere pypdfium2."""
-    import pypdfium2 as pdfium
-    import io as _io
-    from PIL import Image
-    doc  = pdfium.PdfDocument(pdf_bytes)
-    page = doc[0]
-    scale = dpi / 72
-    bitmap = page.render(scale=scale, rotation=0)
-    img = bitmap.to_pil()
-    buf = _io.BytesIO()
-    img.convert('RGB').save(buf, format='JPEG', quality=calidad, optimize=True)
-    return buf.getvalue()
-
 @app.route('/api/activos/<id>/documento', methods=['POST'])
 @admin_required
 def subir_documento(id):
@@ -1184,34 +1192,20 @@ def subir_documento(id):
     ext = file.filename.rsplit('.',1)[-1].lower()
     if ext not in {'pdf','jpg','jpeg','png'}: return jsonify({'error':'Solo PDF o imagen'}), 400
     data = file.read()
-    if len(data) > 10*1024*1024: return jsonify({'error':'Archivo muy grande (máx 10MB)'}), 400
+    if len(data) > 5*1024*1024: return jsonify({'error':'Archivo muy grande (máx 5MB)'}), 400
     try:
-        # Si es PDF → convertir primera página a JPG para ahorrar espacio
-        if ext == 'pdf':
-            try:
-                data = _pdf_a_jpg(data)
-                ext  = 'jpg'
-            except Exception as e_pdf:
-                print(f'[documento] PDF→JPG falló: {e_pdf}')
-                return jsonify({'error': 'No se pudo convertir el PDF. Sube una imagen JPG/PNG.'}), 500
-
-        # Subir a Cloudinary (igual que las fotos) → solo la URL queda en la BD
+        # Se guarda como base64 directo en la BD (PDFs livianos, evita problemas de
+        # visualización pública de Cloudinary en archivos tipo 'raw')
+        mime = 'application/pdf' if ext=='pdf' else f'image/{ext}'
+        b64 = f"data:{mime};base64," + base64.b64encode(data).decode()
         campo = 'url_factura' if tipo_doc == 'factura' else 'url_oc'
-        resultado = cloudinary.uploader.upload(
-            data,
-            folder        = 'activos-fijos',
-            public_id     = f'doc_{id}_{tipo_doc}',
-            overwrite     = True,
-            resource_type = 'image',
-        )
-        url_doc = resultado.get('secure_url', '')
-        db_execute(f"UPDATE activos SET {campo}=%s WHERE id=%s", (url_doc, id))
-        db_execute("INSERT INTO movimientos (activo_id,tipo,descripcion,usuario) VALUES (%s,%s,%s,%s)",
+        db_execute(f"UPDATE activos SET {campo}=? WHERE id=?", (b64, id))
+        db_execute("INSERT INTO movimientos (activo_id,tipo,descripcion,usuario) VALUES (?,?,?,?)",
                    (id, 'Documento', f'{tipo_doc.upper()} subida/actualizada', session['user']))
-        return jsonify({'ok': True, 'url': url_doc, 'tipo': tipo_doc})
+        return jsonify({'ok':True, 'url': b64, 'tipo': tipo_doc})
     except Exception as e:
         print(f"Error subir documento: {e}")
-        return jsonify({'error': str(e)}), 500
+        return jsonify({'error':str(e)}), 500
 
 @app.route('/api/activos/<id>/documento', methods=['DELETE'])
 @admin_required
@@ -2286,10 +2280,9 @@ def get_historial_publico(id):
     if not session.get('pin_ok') and 'user' not in session:
         return jsonify([])
     movs = db_fetchall(
-        "SELECT tipo, descripcion, usuario, fecha FROM movimientos WHERE activo_id=? ORDER BY id DESC LIMIT 30",
+        "SELECT tipo, descripcion, usuario, fecha, url FROM movimientos WHERE activo_id=? ORDER BY id DESC LIMIT 30",
         (id,))
     return jsonify(movs)
-
 
 if __name__=='__main__':
     init_db()
